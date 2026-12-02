@@ -178,7 +178,8 @@ LECTURE_RETRY_COOLDOWN_SECONDS = int(os.environ.get("LECTURE_RETRY_COOLDOWN_SECO
 LLM_TIMEOUT_SECONDS = int(os.environ.get("LLM_TIMEOUT_SECONDS", "180"))
 ASR_IDLE_TIMEOUT_SECONDS = int(os.environ.get("ASR_IDLE_TIMEOUT_SECONDS", "120"))
 
-# 是否优先使用 iCourse 官方字幕（跳过 ASR 转录）。默认关闭。
+# 是否优先使用 iCourse 官方字幕（跳过 ASR 转录）。默认优先视频；
+# 视频 URL 缺失时无论此项设置如何，均尝试以官方字幕兜底。
 USE_OFFICIAL_TRANSCRIPT = (
     os.environ.get("USE_OFFICIAL_TRANSCRIPT", "").strip().lower()
     in ("1", "true", "yes")

@@ -185,13 +185,31 @@ class PartialAudioTests(unittest.TestCase):
 
 class VideoURLTests(unittest.TestCase):
     def test_open_time_and_account_visibility_are_recorded_separately(self):
-        for code, info, expected in ((7001, {}, "未到开放时间"), (0, {"can_watch": False}, "can_watch=false")):
+        cover = {"webp_path": "https://example.test/Pic/lecture_500k.webp"}
+        for code, info, expected in (
+            (7001, {"can_watch": True, "content": cover}, "未到开放时间"),
+            (0, {"can_watch": False, "content": cover}, "can_watch=false"),
+        ):
             client = ICourseClient(Mock())
             client._sub_info_codes["lecture"] = code
             with patch.object(client, "get_sub_info", return_value=info), \
                     patch.object(client, "get_sub_detail", return_value={}):
                 self.assertIsNone(client.get_video_url("course", "lecture"))
             self.assertIn(expected, client.video_unavailable_reason("lecture"))
+
+    def test_cover_fallback_is_used_for_watchable_recordings(self):
+        client = ICourseClient(Mock())
+        client._sub_info_codes["lecture"] = 0
+        info = {"can_watch": True, "content": {
+            "webp_path": "https://example.test/Pic/lecture_500k.webp?cover=1"
+        }}
+        with patch.object(client, "get_sub_info", return_value=info), \
+                patch.object(client, "get_sub_detail", return_value={}), \
+                patch.object(client, "sign_video_url", return_value="signed") as sign:
+            self.assertEqual(client.get_video_url("course", "lecture"), "signed")
+        sign.assert_called_once_with(
+            "https://example.test/lecture_1920_1080.mp4", now=None
+        )
 
     def test_map_list_and_query_urls_are_supported(self):
         url = "https://example.test/lecture.mp4?token=placeholder"

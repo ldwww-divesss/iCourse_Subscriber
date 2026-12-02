@@ -12,6 +12,8 @@ import time
 import uuid
 from urllib.parse import urlparse
 
+from requests.exceptions import RequestException
+
 from src.runtime import config
 from src.api.webvpn import WebVPNSession, get_vpn_url
 
@@ -25,6 +27,7 @@ def _extract_date_from_sub(sub_title: str) -> str | None:
         return None
     m = _DATE_FROM_SUB_RE.match(sub_title)
     return m.group(1) if m else None
+
 
 def fetch_ppt_image(client: "ICourseClient", item: dict,
                     max_attempts: int = 2, timeout: int = 30) -> bytes | None:
@@ -515,20 +518,15 @@ class ICourseClient:
         Cascades through URL sources, most- to least-preferred:
           1. info.video_list[*].preview_url     — healthy lecture
           2. info.playurl[*]                    — healthy alternate
-          3. info.content.playback.url          — review-gated (no extra call)
+          3. info.content.playback.url          — nested playback metadata
           4. get-sub-detail content.playback.url — last resort
+          5. content.webp_path                   — video cover for watchable recordings
 
-        Sources 3 and 4 cover the school's pre-release review gate
-        (sub-info code 7001 "视频未到开放时间"), which scrubs top-level
-        video_list/playurl but leaves the URL in nested fields.  The
-        CDN itself does not enforce the gate, so a signed URL from
-        either source downloads successfully.
-
-        Returns the signed video URL string, or None if no source yields one.
+        Returns a signed URL, or None if no source yields one.
         """
         try:
             info = self.get_sub_info(course_id, sub_id)
-        except Exception as e:
+        except (RequestException, RuntimeError) as e:
             print(f"    sub-info unavailable for {sub_id} "
                   f"({type(e).__name__}); falling back to sub-detail")
             info = {}
@@ -552,7 +550,8 @@ class ICourseClient:
             except (ValueError, TypeError, AttributeError):
                 now = None
 
-        # Last resort: hit get-sub-detail (gate-free) directly.
+        # Look for a direct URL in get-sub-detail before deriving one.
+        detail = {}
         if not base_url:
             try:
                 detail = self.get_sub_detail(course_id, sub_id)
@@ -561,9 +560,28 @@ class ICourseClient:
             except Exception as e:
                 print(f"    sub-detail unavailable for {sub_id} ({type(e).__name__})")
 
+        status = self._sub_info_codes.get(str(sub_id))
+        if not base_url and status == 0 and info.get("can_watch") is True:
+            for source in (info, detail):
+                content = source.get("content")
+                if not isinstance(content, dict):
+                    continue
+                poster = content.get("webp_path")
+                if not isinstance(poster, str):
+                    continue
+                parsed = urlparse(poster)
+                if (parsed.scheme in ("http", "https") and parsed.netloc
+                        and "/Pic/" in parsed.path and parsed.path.endswith("_500k.webp")):
+                    path = parsed.path.replace("/Pic/", "/", 1).removesuffix(
+                        "_500k.webp"
+                    ) + "_1920_1080.mp4"
+                    base_url = parsed._replace(path=path, query="", fragment="").geturl()
+                    print(f"    Video source resolved from alternate metadata for {sub_id}")
+                    break
+
         if not base_url:
             reason = "iCourse 接口未提供可播放录播地址"
-            if self._sub_info_codes.get(str(sub_id)) == 7001:
+            if status == 7001:
                 reason = "视频未到开放时间（iCourse API 7001），当前未提供录播地址"
             elif info.get("can_watch") is False:
                 reason = "iCourse 返回 can_watch=false，当前账号无法观看该录播，接口未提供地址"
